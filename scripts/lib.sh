@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Funções compartilhadas pelos scripts de ambiente.
+
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+STATE_DIR="$ROOT/.balcao"
+STATE_FILE="$STATE_DIR/state.env"
+PIDS_FILE="$STATE_DIR/pids"
+UPLOADS_DIR="$STATE_DIR/uploads"
+COMPOSE_PROJECT="balcao-pg"
+COMPOSE_FILE="$ROOT/docker-compose.yml"
+
+log() { printf '%s\n' "$*"; }
+die() { printf 'erro: %s\n' "$*" >&2; exit 1; }
+
+ensure_dirs() {
+  mkdir -p "$STATE_DIR" "$UPLOADS_DIR"
+}
+
+worktree_hash() {
+  printf '%s' "$ROOT" | sha256sum 2>/dev/null | cut -c1-8 || \
+    printf '%s' "$ROOT" | shasum -a 256 | cut -c1-8
+}
+
+port_in_use() {
+  local port=$1
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq ":${port}$"
+    return $?
+  fi
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+    return $?
+  fi
+  # Fallback: tentativa de bind via node
+  node -e "const n=require('net');const s=n.createServer();s.once('error',()=>process.exit(1));s.listen($port,'127.0.0.1',()=>{s.close();process.exit(0)})" >/dev/null 2>&1
+  return $?
+}
+
+find_free_port() {
+  local start=$1
+  local port=$start
+  while port_in_use "$port"; do
+    port=$((port + 1))
+    if [ "$port" -gt $((start + 200)) ]; then
+      die "nenhuma porta livre a partir de $start"
+    fi
+  done
+  printf '%s' "$port"
+}
+
+pid_alive() {
+  local pid=$1
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+http_ok() {
+  local url=$1
+  curl -sf "$url" >/dev/null 2>&1
+}
+
+write_state() {
+  cat > "$STATE_FILE" <<EOF
+API_PORT=$API_PORT
+WEB_PORT=$WEB_PORT
+DB_PORT=$DB_PORT
+DB_NAME=$DB_NAME
+DATABASE_URL=$DATABASE_URL
+UPLOAD_DIR=$UPLOADS_DIR
+API_URL=http://localhost:$API_PORT
+WEB_URL=http://localhost:$WEB_PORT
+EOF
+}
+
+load_state() {
+  if [ -f "$STATE_FILE" ]; then
+    # shellcheck disable=SC1090
+    set -a
+    # shellcheck disable=SC1091
+    . "$STATE_FILE"
+    set +a
+  fi
+}
+
+save_pids() {
+  cat > "$PIDS_FILE" <<EOF
+API_PID=$API_PID
+WORKER_PID=$WORKER_PID
+WEB_PID=$WEB_PID
+EOF
+}
+
+load_pids() {
+  API_PID=""
+  WORKER_PID=""
+  WEB_PID=""
+  if [ -f "$PIDS_FILE" ]; then
+    # shellcheck disable=SC1090
+    set -a
+    # shellcheck disable=SC1091
+    . "$PIDS_FILE"
+    set +a
+  fi
+}
+
+print_addresses() {
+  log "API: http://localhost:$API_PORT"
+  log "Front: http://localhost:$WEB_PORT"
+  log "Banco: $DB_NAME ($DATABASE_URL)"
+  log "Anexos: $UPLOADS_DIR"
+}
