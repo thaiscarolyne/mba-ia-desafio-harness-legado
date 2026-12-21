@@ -1,0 +1,22 @@
+{
+  "name": "balcao-harness",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "gates": "bash scripts/gates.sh",
+    "up": "bash scripts/up.sh",
+    "down": "bash scripts/down.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.20.5",
+    "eslint": "^9.39.1",
+    "knip": "^5.70.0",
+    "madge": "^8.0.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.46.2"
+  }
+}
