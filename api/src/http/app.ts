@@ -1,22 +1,44 @@
 import express from 'express'
 import cors from 'cors'
-import healthRoutes from './routes/health'
-import authRoutes from './routes/auth'
-import ticketRoutes from './routes/tickets'
-import attachmentRoutes from './routes/attachments'
-import statsRoutes from './routes/stats'
+import { env } from '../config/env'
+import { AuthService } from '../services/auth-service'
+import { TicketService } from '../services/ticket-service'
+import { AttachmentService } from '../services/attachment-service'
+import { HealthService } from '../services/health-service'
+import { StatsService } from '../services/stats-service'
+import { createHealthRoutes } from './routes/health'
+import { createAuthRoutes } from './routes/auth'
+import { createTicketRoutes } from './routes/tickets'
+import { createAttachmentRoutes } from './routes/attachments'
+import { createStatsRoutes } from './routes/stats'
 import { errorHandler, notFoundHandler } from './errors'
+import './types'
 
-export const app = express()
+type AppServices = {
+  authService: AuthService
+  ticketService: TicketService
+  attachmentService: AttachmentService
+  healthService: HealthService
+  statsService: StatsService
+}
 
-app.use(cors({ origin: 'http://localhost:5173' }))
-app.use(express.json())
+export function createApp(services: AppServices) {
+  const app = express()
 
-app.use('/api/health', healthRoutes)
-app.use('/api/auth', authRoutes)
-app.use('/api/tickets', ticketRoutes)
-app.use('/api/attachments', attachmentRoutes)
-app.use('/api/stats', statsRoutes)
+  app.use(cors({ origin: env.WEB_ORIGIN }))
+  app.use(express.json())
 
-app.use(notFoundHandler)
-app.use(errorHandler)
+  app.use('/api/health', createHealthRoutes(services.healthService))
+  app.use('/api/auth', createAuthRoutes(services.authService))
+  app.use(
+    '/api/tickets',
+    createTicketRoutes(services.ticketService, services.attachmentService, services.authService),
+  )
+  app.use('/api/attachments', createAttachmentRoutes(services.attachmentService))
+  app.use('/api/stats', createStatsRoutes(services.statsService))
+
+  app.use(notFoundHandler)
+  app.use(errorHandler)
+
+  return app
+}
