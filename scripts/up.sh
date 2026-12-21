@@ -83,6 +83,7 @@ install_deps() {
   (cd "$ROOT/api" && npm ci)
   (cd "$ROOT/web" && npm ci)
   if [ -f "$ROOT/package.json" ]; then
+    [ -f "$ROOT/package-lock.json" ] || die "package-lock.json ausente na raiz: rode npm install na raiz"
     (cd "$ROOT" && npm ci)
   fi
 }
