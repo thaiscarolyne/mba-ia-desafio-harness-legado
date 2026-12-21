@@ -64,6 +64,36 @@ pid_alive() {
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
 }
 
+stop_pid() {
+  local pid=$1
+  local name=$2
+  local child children=""
+  local i
+  if ! pid_alive "$pid"; then
+    return 0
+  fi
+  if command -v pgrep >/dev/null 2>&1; then
+    children=$(pgrep -P "$pid" 2>/dev/null || true)
+  fi
+  kill "$pid" 2>/dev/null || true
+  for child in $children; do
+    kill "$child" 2>/dev/null || true
+  done
+  for i in $(seq 1 25); do
+    pid_alive "$pid" || break
+    sleep 0.2
+  done
+  if pid_alive "$pid"; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  for child in $children; do
+    if pid_alive "$child"; then
+      kill -9 "$child" 2>/dev/null || true
+    fi
+  done
+  log "encerrou $name (pid $pid)"
+}
+
 http_ok() {
   local url=$1
   curl -sf "$url" >/dev/null 2>&1

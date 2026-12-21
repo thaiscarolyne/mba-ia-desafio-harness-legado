@@ -21,6 +21,18 @@ check_prereqs() {
     die "Node.js 22+ é obrigatório (encontrado $(node -v))"
   fi
   docker info >/dev/null 2>&1 || die "Docker não está rodando"
+  docker compose version >/dev/null 2>&1 || die "docker compose não está disponível"
+}
+
+wait_postgres() {
+  local i
+  for i in $(seq 1 60); do
+    if docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" exec -T db pg_isready -U balcao >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  die "Postgres não ficou pronto a tempo"
 }
 
 ensure_postgres() {
@@ -29,7 +41,8 @@ ensure_postgres() {
   if [ -n "$running" ]; then
     DB_PORT=$(docker port "$running" 5432/tcp 2>/dev/null | head -1 | sed 's/.*://')
     [ -n "$DB_PORT" ] || die "não foi possível descobrir a porta do Postgres"
-    return
+    wait_postgres
+    return 0
   fi
 
   if [ -f "$STATE_FILE" ]; then
@@ -42,14 +55,7 @@ ensure_postgres() {
   fi
 
   BALCAO_DB_PORT="$DB_PORT" docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" up -d
-  local i
-  for i in $(seq 1 60); do
-    if docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" exec -T db pg_isready -U balcao >/dev/null 2>&1; then
-      return
-    fi
-    sleep 1
-  done
-  die "Postgres não ficou pronto a tempo"
+  wait_postgres
 }
 
 ensure_database() {
@@ -80,39 +86,46 @@ EOF
 }
 
 install_deps() {
-  (cd "$ROOT/api" && npm ci)
-  (cd "$ROOT/web" && npm ci)
-  if [ -f "$ROOT/package.json" ]; then
+  if [ ! -d "$ROOT/api/node_modules" ]; then
+    (cd "$ROOT/api" && npm ci)
+  fi
+  if [ ! -d "$ROOT/web/node_modules" ]; then
+    (cd "$ROOT/web" && npm ci)
+  fi
+  if [ -f "$ROOT/package.json" ] && [ ! -d "$ROOT/node_modules" ]; then
     [ -f "$ROOT/package-lock.json" ] || die "package-lock.json ausente na raiz: rode npm install na raiz"
     (cd "$ROOT" && npm ci)
   fi
 }
 
 migrate_and_seed() {
-  (cd "$ROOT/api" && npx prisma generate && npx prisma migrate deploy && npm run seed)
+  (
+    cd "$ROOT/api"
+    npx --no-install prisma generate
+    DATABASE_URL="$DATABASE_URL" npx --no-install prisma migrate deploy
+    npm run seed
+  )
 }
 
 services_healthy() {
   load_pids
-  pid_alive "${API_PID:-}" && pid_alive "${WORKER_PID:-}" && pid_alive "${WEB_PID:-}" && \
-    http_ok "http://localhost:${API_PORT}/api/health"
+  pid_alive "${API_PID:-}" && pid_alive "${WORKER_PID:-}" && pid_alive "${WEB_PID:-}" || return 1
+  http_ok "http://localhost:${API_PORT}/api/health" || return 1
+  http_ok "http://localhost:${WEB_PORT}/" || return 1
 }
 
 start_processes() {
   mkdir -p "$STATE_DIR/logs"
   (
     cd "$ROOT/api"
-    nohup npm run start >"$STATE_DIR/logs/api.log" 2>&1 &
+    nohup node --import tsx --env-file=.env src/main.ts >"$STATE_DIR/logs/api.log" 2>&1 &
     echo $! >"$STATE_DIR/api.pid"
-  )
-  (
-    cd "$ROOT/api"
-    nohup npm run worker >"$STATE_DIR/logs/worker.log" 2>&1 &
+    nohup node --import tsx --env-file=.env src/jobs/triage-worker.ts >"$STATE_DIR/logs/worker.log" 2>&1 &
     echo $! >"$STATE_DIR/worker.pid"
   )
   (
     cd "$ROOT/web"
-    nohup npx vite --port "$WEB_PORT" --strictPort >"$STATE_DIR/logs/web.log" 2>&1 &
+    nohup node node_modules/vite/bin/vite.js --port "$WEB_PORT" --strictPort >"$STATE_DIR/logs/web.log" 2>&1 &
     echo $! >"$STATE_DIR/web.pid"
   )
   API_PID=$(cat "$STATE_DIR/api.pid")
@@ -122,12 +135,19 @@ start_processes() {
 
   local i
   for i in $(seq 1 60); do
-    if http_ok "http://localhost:${API_PORT}/api/health"; then
-      return
+    if ! pid_alive "$API_PID" || ! pid_alive "$WORKER_PID" || ! pid_alive "$WEB_PID"; then
+      break
+    fi
+    if http_ok "http://localhost:${API_PORT}/api/health" && http_ok "http://localhost:${WEB_PORT}/"; then
+      return 0
     fi
     sleep 1
   done
-  die "API não respondeu em http://localhost:${API_PORT}/api/health (veja .balcao/logs/api.log)"
+
+  stop_pid "$API_PID" "api"
+  stop_pid "$WORKER_PID" "worker"
+  stop_pid "$WEB_PID" "web"
+  die "serviços não subiram a tempo (veja $STATE_DIR/logs/api.log, worker.log e web.log)"
 }
 
 activate_hooks() {
@@ -149,10 +169,6 @@ main() {
   load_pids
 
   ensure_postgres
-
-  if [ -z "${API_PORT:-}" ] || { [ -n "${API_PID:-}" ] && ! pid_alive "$API_PID" && port_in_use "${API_PORT}"; }; then
-    :
-  fi
 
   if [ -z "${API_PORT:-}" ]; then
     API_PORT=$(find_free_port 4000)
@@ -179,13 +195,9 @@ main() {
     exit 0
   fi
 
-  # Se PIDs mortos, limpa e sobe de novo nas portas da cópia
-  load_pids
-  for pid in "${API_PID:-}" "${WORKER_PID:-}" "${WEB_PID:-}"; do
-    if [ -n "$pid" ] && pid_alive "$pid"; then
-      kill "$pid" 2>/dev/null || true
-    fi
-  done
+  stop_pid "${API_PID:-}" "api"
+  stop_pid "${WORKER_PID:-}" "worker"
+  stop_pid "${WEB_PID:-}" "web"
 
   start_processes
   print_addresses
