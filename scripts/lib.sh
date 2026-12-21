@@ -19,8 +19,17 @@ ensure_dirs() {
 }
 
 worktree_hash() {
-  printf '%s' "$ROOT" | sha256sum 2>/dev/null | cut -c1-8 || \
-    printf '%s' "$ROOT" | shasum -a 256 | cut -c1-8
+  local hash=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash=$(printf '%s' "$ROOT" | sha256sum 2>/dev/null | cut -c1-8 || true)
+  fi
+  if [ -z "$hash" ] && command -v shasum >/dev/null 2>&1; then
+    hash=$(printf '%s' "$ROOT" | shasum -a 256 2>/dev/null | cut -c1-8 || true)
+  fi
+  if [ -z "$hash" ]; then
+    hash=$(printf '%s' "$ROOT" | node -e "const c = require('node:crypto'); let s = ''; process.stdin.on('data', (d) => { s += d }); process.stdin.on('end', () => { process.stdout.write(c.createHash('sha256').update(s).digest('hex').slice(0, 8)) })")
+  fi
+  printf '%s' "$hash"
 }
 
 port_in_use() {
