@@ -18,8 +18,9 @@ A subida:
 - instala as dependências com `npm ci` em `api/`, `web/` e na raiz quando `node_modules` ainda não existe (o lockfile é respeitado; não usa `npm install`);
 - sobe um único Postgres compartilhado no projeto Compose `balcao-pg`, em uma porta livre a partir de 5432; se o container já estiver saudável, reutiliza;
 - cria o banco `balcao_<hash de 8 hex do path da worktree>` se ele não existir;
-- grava `api/.env` e `web/.env` (ignorados pelo Git) com o banco, a porta livre da API a partir de 4000, a porta livre do front a partir de 5173, `WEB_ORIGIN` e `VITE_API_URL` desta cópia, `AI_MODE=fake`, `JWT_SECRET=dev-secret` e `UPLOAD_DIR=<worktree>/.balcao/uploads`;
-- roda `prisma generate`, `prisma migrate deploy` e a seed idempotente;
+- escolhe portas livres para a API a partir de 4000 e para o front a partir de 5173 (usa `ss`/`lsof` quando existem; sem eles, testa conexões em `127.0.0.1` e `::1`);
+- grava `api/.env` e `web/.env` (ignorados pelo Git) com o banco, as portas desta cópia, `WEB_ORIGIN` e `VITE_API_URL`, `AI_MODE=fake`, `JWT_SECRET=dev-secret` e `UPLOAD_DIR=<worktree>/.balcao/uploads`; os arquivos só são reescritos se o conteúdo mudar; em Git Bash no Windows o caminho de anexos é convertido para formato nativo com `cygpath`;
+- roda `prisma generate` quando os processos vão ser iniciados ou reiniciados, e sempre roda `prisma migrate deploy` e a seed idempotente;
 - sobe API, worker (processo separado) e Vite com `--port` e `--strictPort`, guarda os PIDs em `.balcao/` e espera API e front responderem;
 - ativa o hook de commit com `git config core.hooksPath .githooks`;
 - imprime os endereços com rótulos estáveis:
@@ -31,7 +32,7 @@ Banco: balcao_<hash> (postgresql://...)
 Anexos: /caminho/absoluto/da/worktree/.balcao/uploads
 ```
 
-Abra o endereço de `Front:` e entre com uma conta da seed. Rodar `bash scripts/up.sh` de novo, sem derrubar, é seguro: se os processos ainda respondem, ele não sobe outros; reaplica migrate/seed e imprime os mesmos endereços. Se um processo morreu, sobe de novo nas portas da cópia.
+Abra o endereço de `Front:` e entre com uma conta da seed. Rodar `bash scripts/up.sh` de novo, sem derrubar, é seguro: se os processos ainda respondem, ele não sobe outros nem regenera o Prisma Client; reaplica migrate/seed, preserva `.env` sem alterações e imprime os mesmos endereços. Se algum processo morreu, encerra os restantes, regenera o client, reaplica migrate/seed e sobe de novo nas portas da cópia.
 
 Para rodar duas cópias ao mesmo tempo:
 
@@ -68,6 +69,8 @@ API_URL=<API da cópia> npm test
 ```
 
 A suíte caixa-preta do repositório base é o contrato da API. A IA fake é o padrão e não precisa de chave; para usar OpenAI seria `AI_MODE=openai` e `OPENAI_API_KEY`, mas nenhum critério de entrega depende disso.
+
+O processo atual foi validado com Docker em clone limpo, segunda subida sem duplicar a seed, duas worktrees simultâneas com login pelo front, triagem fake, anexo isolado por cópia, caixa-preta oficial contra as duas APIs e `down.sh` isolado seguido de nova subida.
 
 ## Contas da seed
 
@@ -142,8 +145,8 @@ O `.githooks/pre-commit` chama `bash scripts/gates.sh`; ele nomeia tipo (`tsc` /
 
 ## Decisões
 
-- **Isolamento por worktree.** Um único Postgres no projeto Compose `balcao-pg` serve todas as cópias; cada uma tem banco `balcao_<hash8>`, porta de API livre a partir de 4000, porta de front livre a partir de 5173, `UPLOAD_DIR` em `<worktree>/.balcao/uploads` e worker próprio. O hash vem do path da worktree; o front recebe `VITE_API_URL` da própria cópia e a API usa `WEB_ORIGIN` no CORS. A segunda subida reutiliza o container e os processos vivos, e o `down.sh` mata apenas os PIDs desta cópia.
-- **Processos.** API e worker rodam como `node --import tsx`, e o Vite como `node node_modules/vite/bin/vite.js`; os PIDs guardados são os processos reais, não wrappers `npm`/`npx` que deixariam filhos órfãos. O worker continua separado da API.
+- **Isolamento por worktree.** Um único Postgres no projeto Compose `balcao-pg` serve todas as cópias; cada uma tem banco `balcao_<hash8>`, porta de API livre a partir de 4000, porta de front livre a partir de 5173, `UPLOAD_DIR` em `<worktree>/.balcao/uploads` e worker próprio. O hash vem do path da worktree; o front recebe `VITE_API_URL` da própria cópia e a API usa `WEB_ORIGIN` no CORS. A detecção de porta usa `ss`/`lsof` quando disponíveis e, sem eles, testa conexão em `127.0.0.1` e `::1`; `api/.env` e `web/.env` só são reescritos quando o conteúdo muda e o caminho de anexos é convertido com `cygpath` em Git Bash no Windows. A segunda subida reutiliza o container e os processos vivos, e o `down.sh` mata apenas os PIDs desta cópia.
+- **Processos.** API e worker rodam como `node --import tsx`, e o Vite como `node node_modules/vite/bin/vite.js`; os PIDs guardados são os processos reais, não wrappers `npm`/`npx` que deixariam filhos órfãos. O worker continua separado da API. O `prisma generate` só roda quando os processos serão iniciados ou reiniciados; se a cópia já está saudável, a segunda subida apenas reaplica migrate/seed.
 - **Refatoração.** A composição saiu de `api/src/http/` para `api/src/composition.ts`. Rotas só chamam serviços; serviços não conhecem Express/multer/HTTP; repositórios são a única fronteira de Prisma; health e stats ganharam serviço/repositório. `HttpError` foi para `api/src/domain/`, a configuração para `api/src/config/env.ts`, e o front centralizou `import.meta.env` em `web/src/config/env.ts` e copiou os tipos para `web/src/domain/ticket.ts`. `formatTicketRef` foi para o domínio, quebrando o ciclo entre ticket e notification. Foram removidos `any` explícito, `lodash`, `legacy-sla.ts` e exports sem uso; a seed passou a usar `upsert` e a checar títulos.
 - **Documentação para agentes.** O antigo `CLAUDE.md`, que citava comandos e caminhos inexistentes e fixava portas, virou um ponteiro para o `AGENTS.md`. O `AGENTS.md` é um índice curto (≤60 linhas) com comandos reais, contas, regras de camada e links. O README é a visão humana; `docs/gates.md` concentra o detalhe das regras e `docs/incidentes.md` registra os erros e as correções do harness.
 
