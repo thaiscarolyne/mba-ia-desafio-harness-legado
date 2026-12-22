@@ -102,9 +102,12 @@ install_deps() {
 }
 
 migrate_and_seed() {
+  local generate=$1
   (
     cd "$ROOT/api"
-    npx --no-install prisma generate
+    if [ "$generate" = "1" ]; then
+      npx --no-install prisma generate
+    fi
     DATABASE_URL="$DATABASE_URL" npx --no-install prisma migrate deploy
     npm run seed
   )
@@ -190,9 +193,9 @@ main() {
   write_env_files
   write_state
   install_deps
-  migrate_and_seed
 
   if services_healthy; then
+    migrate_and_seed 0
     log "Ambiente já estava no ar; migrate/seed reaplicados."
     print_addresses
     exit 0
@@ -202,6 +205,7 @@ main() {
   stop_pid "${WORKER_PID:-}" "worker"
   stop_pid "${WEB_PID:-}" "web"
 
+  migrate_and_seed 1
   start_processes
   print_addresses
 }
