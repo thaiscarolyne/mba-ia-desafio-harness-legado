@@ -42,8 +42,34 @@ port_in_use() {
     lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
     return $?
   fi
-  # Fallback: tentativa de bind via node (erro ao escutar significa porta em uso)
-  node -e "const n=require('net');const s=n.createServer();s.once('error',()=>process.exit(0));s.listen($port,'127.0.0.1',()=>{s.close();process.exit(1)})" >/dev/null 2>&1
+  # Fallback: conexão em IPv4 e IPv6; qualquer sucesso indica porta em uso
+  node -e '
+const net = require("net")
+const port = Number(process.argv[1])
+let pending = 2
+let done = false
+function finish(code) {
+  if (done) return
+  done = true
+  process.exit(code)
+}
+for (const host of ["127.0.0.1", "::1"]) {
+  const socket = net.connect({ port, host })
+  const timer = setTimeout(() => {
+    socket.destroy()
+    if (--pending === 0) finish(1)
+  }, 500)
+  socket.once("connect", () => {
+    clearTimeout(timer)
+    socket.destroy()
+    finish(0)
+  })
+  socket.once("error", () => {
+    clearTimeout(timer)
+    if (--pending === 0) finish(1)
+  })
+}
+' "$port" >/dev/null 2>&1
   return $?
 }
 
