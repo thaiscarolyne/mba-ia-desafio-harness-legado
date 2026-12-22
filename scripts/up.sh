@@ -69,20 +69,23 @@ ensure_database() {
 }
 
 write_env_files() {
-  cat > "$ROOT/api/.env" <<EOF
-DATABASE_URL=${DATABASE_URL}
+  local api_env web_env
+  api_env="DATABASE_URL=${DATABASE_URL}
 JWT_SECRET=dev-secret
 AI_MODE=fake
 OPENAI_API_KEY=
 UPLOAD_DIR=${UPLOADS_DIR}
 PORT=${API_PORT}
 TRIAGE_INTERVAL_MS=2000
-WEB_ORIGIN=http://localhost:${WEB_PORT}
-EOF
+WEB_ORIGIN=http://localhost:${WEB_PORT}"
+  web_env="VITE_API_URL=http://localhost:${API_PORT}"
 
-  cat > "$ROOT/web/.env" <<EOF
-VITE_API_URL=http://localhost:${API_PORT}
-EOF
+  if [ ! -f "$ROOT/api/.env" ] || [ "$(cat "$ROOT/api/.env")" != "$api_env" ]; then
+    printf '%s\n' "$api_env" >"$ROOT/api/.env"
+  fi
+  if [ ! -f "$ROOT/web/.env" ] || [ "$(cat "$ROOT/web/.env")" != "$web_env" ]; then
+    printf '%s\n' "$web_env" >"$ROOT/web/.env"
+  fi
 }
 
 install_deps() {
