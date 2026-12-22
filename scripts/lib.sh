@@ -8,6 +8,9 @@ STATE_DIR="$ROOT/.balcao"
 STATE_FILE="$STATE_DIR/state.env"
 PIDS_FILE="$STATE_DIR/pids"
 UPLOADS_DIR="$STATE_DIR/uploads"
+if command -v cygpath >/dev/null 2>&1; then
+  UPLOADS_DIR="$(cygpath -m "$UPLOADS_DIR")"
+fi
 COMPOSE_PROJECT="balcao-pg"
 COMPOSE_FILE="$ROOT/docker-compose.yml"
 
