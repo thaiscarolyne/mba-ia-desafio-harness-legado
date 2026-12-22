@@ -42,8 +42,8 @@ port_in_use() {
     lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
     return $?
   fi
-  # Fallback: tentativa de bind via node
-  node -e "const n=require('net');const s=n.createServer();s.once('error',()=>process.exit(1));s.listen($port,'127.0.0.1',()=>{s.close();process.exit(0)})" >/dev/null 2>&1
+  # Fallback: tentativa de bind via node (erro ao escutar significa porta em uso)
+  node -e "const n=require('net');const s=n.createServer();s.once('error',()=>process.exit(0));s.listen($port,'127.0.0.1',()=>{s.close();process.exit(1)})" >/dev/null 2>&1
   return $?
 }
 
