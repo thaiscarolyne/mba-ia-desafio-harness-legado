@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Roda os gates antes de cada commit: tipos (tsc / G1), lint (eslint / G2) e demais regras.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+
+echo "pre-commit: rodando gates (tsc / G1, eslint / G2 e G3-G12)..." >&2
+if ! bash scripts/gates.sh; then
+  echo "pre-commit: commit bloqueado; corrija as violacoes de tipo (tsc / G1), lint (eslint / G2) e das demais regras." >&2
+  exit 1
+fi

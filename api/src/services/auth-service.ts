@@ -1,5 +1,7 @@
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
+import { HttpError } from '../domain/errors'
+import { Role } from '../domain/ticket'
 import { UserRepository } from '../repositories/user-repository'
 
 export class EmailTakenError extends Error {}
@@ -16,8 +18,15 @@ export const loginSchema = z.object({
   password: z.string(),
 })
 
-export function serializeUser(user: any) {
-  return { id: user.id, name: user.name, email: user.email, role: user.role }
+type PublicUser = {
+  id: string
+  name: string
+  email: string
+  role: Role
+}
+
+function serializeUser(user: { id: string; name: string; email: string; role: string }): PublicUser {
+  return { id: user.id, name: user.name, email: user.email, role: user.role as Role }
 }
 
 export class AuthService {
@@ -37,5 +46,16 @@ export class AuthService {
     const ok = await bcrypt.compare(input.password, user.passwordHash)
     if (!ok) throw new InvalidCredentialsError('E-mail ou senha inválidos')
     return serializeUser(user)
+  }
+
+  async getMe(userId: string) {
+    const user = await this.users.findById(userId)
+    if (!user) throw new HttpError(401, 'unauthorized', 'Usuário não encontrado')
+    return serializeUser(user)
+  }
+
+  async findPublicById(userId: string): Promise<PublicUser | null> {
+    const user = await this.users.findById(userId)
+    return user ? serializeUser(user) : null
   }
 }

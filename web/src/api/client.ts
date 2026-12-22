@@ -1,6 +1,8 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000'
+import { env } from '../config/env'
 
-export class ApiError extends Error {
+const API_URL = env.apiUrl
+
+class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,

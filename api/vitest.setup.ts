@@ -1,0 +1,9 @@
+process.env.DATABASE_URL ??= 'postgresql://balcao:balcao@127.0.0.1:5432/balcao'
+process.env.JWT_SECRET ??= 'dev-secret'
+process.env.AI_MODE ??= 'fake'
+process.env.OPENAI_API_KEY ??= ''
+process.env.UPLOAD_DIR ??= `${process.cwd()}/.balcao-test-uploads`
+process.env.PORT ??= '4000'
+process.env.TRIAGE_INTERVAL_MS ??= '2000'
+process.env.WEB_ORIGIN ??= 'http://127.0.0.1:5173'
+process.env.NODE_ENV ??= 'test'

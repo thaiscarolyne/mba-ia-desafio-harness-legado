@@ -1,0 +1,4 @@
+export const enderecoApi = 'http://localhost:4000'
+export const enderecoFront = 'http://localhost:5173'
+export const anexos = '/tmp/balcao/uploads'
+export const portaBanco = '5432'
